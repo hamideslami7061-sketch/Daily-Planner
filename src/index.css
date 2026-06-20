@@ -1,0 +1,74 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --surface: #f3f4f6;
+  --surface-sidebar: #ffffff;
+  --surface-card: #ffffff;
+  --surface-hover: #f8fafc;
+  --border-color: #e5e7eb;
+  --text-muted: #94a3b8;
+  --timeline-row-gap: 0.75rem;
+}
+
+.dark {
+  --surface: #0f172a;
+  --surface-sidebar: #111827;
+  --surface-card: #1e293b;
+  --surface-hover: #1e293b;
+  --border-color: #334155;
+  --text-muted: #64748b;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  touch-action: pan-x pan-y;
+}
+
+body {
+  margin: 0;
+  font-family: 'Vazirmatn', 'Inter', system-ui, -apple-system, sans-serif;
+  background-color: var(--surface);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Hidden scrollbar — scroll still works via snap wheel handler */
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* Text selection only inside active note editors */
+.allow-select,
+.allow-select * {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* Padding only — no negative margin (caused overlap) */
+.safe-hover-pad {
+  padding: 4px;
+}
+
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition-duration: 0.001ms !important;
+    animation-duration: 0.001ms !important;
+  }
+}
