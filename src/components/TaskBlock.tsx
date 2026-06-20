@@ -69,7 +69,7 @@ export function TaskBlock({ task, config, onToggleComplete }: TaskBlockProps) {
       </div>
 
       {/* Col 3 — end (left in RTL): duration + complete toggle */}
-      <div className="flex shrink-0 flex-col items-center gap-2 pt-0.5">
+      <div className="flex shrink-0 items-center gap-2 pt-0.5 self-center">
         <span
           style={{ backgroundColor: style.pillBg }}
           className={[

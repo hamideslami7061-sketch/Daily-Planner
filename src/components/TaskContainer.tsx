@@ -7,7 +7,7 @@ import { mergeRefs, useSnapRowHeight, useSnapScroll, VERTICAL_ATTR } from '../ho
 import { TimelineRow } from './TimelineRow';
 
 const VISIBLE_BOXES = 4;
-const GAP_PX = 12;
+const GAP_PX = 14;
 
 interface TaskContainerProps {
   tasks: StudyTask[];

@@ -68,6 +68,44 @@ function getStepSize(items: HTMLElement[], direction: 'vertical' | 'horizontal')
   return direction === 'vertical' ? Math.abs(b.top - a.top) : Math.abs(b.left - a.left);
 }
 
+/**
+ * Real, current scroll-normalized offset of `item` within `container` —
+ * i.e. how far the container would need to scroll to bring this item's
+ * start edge to the container's start edge. Unlike `index * step`, this is
+ * always exact: it can't drift from the browser's true max scroll, which is
+ * what caused a 1-2px snap-back jitter at the first/last item (uneven
+ * rounding meant `lastIndex * step` could exceed the real max scroll, so
+ * the browser silently clamped it — but the out-of-range assignment itself
+ * produced a visible micro-bounce).
+ */
+function getItemOffset(
+  container: HTMLElement,
+  item: HTMLElement,
+  direction: 'vertical' | 'horizontal'
+): number {
+  const containerRect = container.getBoundingClientRect();
+  const itemRect = item.getBoundingClientRect();
+  const currentScroll = getNormalizedScroll(container, direction);
+  const cs = getComputedStyle(container);
+
+  if (direction === 'vertical') {
+    const paddingTop = parseFloat(cs.paddingTop) || 0;
+    const contentTop = containerRect.top + paddingTop;
+    return currentScroll + (itemRect.top - contentTop);
+  }
+  // Horizontal + RTL: the item's distance from the container's *start* edge
+  // (the right edge, inset by padding-right, in RTL) is what should become
+  // 0 after scrolling there.
+  if (isRtl(container)) {
+    const paddingRight = parseFloat(cs.paddingRight) || 0;
+    const contentRight = containerRect.right - paddingRight;
+    return currentScroll + (contentRight - itemRect.right);
+  }
+  const paddingLeft = parseFloat(cs.paddingLeft) || 0;
+  const contentLeft = containerRect.left + paddingLeft;
+  return currentScroll + (itemRect.left - contentLeft);
+}
+
 /** Per-container target index while an animation may still be in flight. */
 const targetIndices = new WeakMap<HTMLElement, number>();
 
@@ -144,9 +182,25 @@ function scrollToIndex(
 ) {
   if (items.length === 0) return;
   const clamped = Math.min(Math.max(index, 0), items.length - 1);
-  const step = getStepSize(items, direction);
-  const targetNormalized = clamped * step;
-  const targetReal = denormalizeScroll(container, direction, targetNormalized);
+
+  const targetNormalized = getItemOffset(container, items[clamped], direction);
+  let targetReal = denormalizeScroll(container, direction, targetNormalized);
+
+  // Clamp to the browser's true scroll range so we never assign an
+  // out-of-bounds value — that's what produced the boundary jitter.
+  // 0 is always the "start" (rest) position in both axes; maxReal is
+  // whatever real scrollTop/scrollLeft value represents "fully scrolled
+  // forward" — negative for RTL horizontal, positive otherwise.
+  const maxReal =
+    direction === 'vertical'
+      ? container.scrollHeight - container.clientHeight
+      : isRtl(container) && container.scrollLeft <= 0
+        ? -(container.scrollWidth - container.clientWidth)
+        : container.scrollWidth - container.clientWidth;
+  const lo = Math.min(0, maxReal);
+  const hi = Math.max(0, maxReal);
+  targetReal = Math.min(Math.max(targetReal, lo), hi);
+
   const current = direction === 'vertical' ? container.scrollTop : container.scrollLeft;
 
   targetIndices.set(container, clamped);
@@ -180,7 +234,13 @@ export function snapScrollByDelta(
   const forward = delta > 0;
   const next = Math.min(Math.max(current + (forward ? 1 : -1), 0), items.length - 1);
 
-  if (next === current) return false;
+  if (next === current) {
+    // Already at the start/end — re-pin to the exact boundary so any
+    // sub-pixel drift from native overscroll doesn't accumulate or cause
+    // a visible micro-jitter on repeated wheel ticks.
+    scrollToIndex(container, items, current, direction, false);
+    return false;
+  }
 
   scrollToIndex(container, items, next, direction, smooth);
   return true;

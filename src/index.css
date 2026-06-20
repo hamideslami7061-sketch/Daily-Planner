@@ -53,6 +53,16 @@ body {
   height: 0;
 }
 
+/* Snap-scroll zones drive their own scrollTop/scrollLeft via JS animation.
+   Without this, scrolling past the first/last item still triggers the
+   browser's native elastic overscroll/rubber-band bounce for a frame or two
+   (even though the wheel event itself is prevented), which reads as a small
+   jitter/shake at the boundaries. */
+[data-snap-vertical],
+[data-snap-horizontal] {
+  overscroll-behavior: contain;
+}
+
 /* Text selection only inside active note editors */
 .allow-select,
 .allow-select * {

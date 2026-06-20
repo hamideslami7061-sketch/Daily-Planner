@@ -18,7 +18,7 @@ interface CalendarTabProps {
 }
 
 const WINDOW_SIZE = 7;
-const VISIBLE_ROWS = 4;
+const VISIBLE_ROWS = 3;
 const ROW_GAP_PX = 12;
 
 export function CalendarTab({
