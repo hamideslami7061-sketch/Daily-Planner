@@ -1,7 +1,16 @@
 /**
  * Box-by-box snap scroll.
- * - Vertical zones: normal wheel → up/down one item per tick (no rate limit).
- * - Horizontal zones: Shift + wheel only; otherwise delegates to nearest vertical zone.
+ * - Vertical zones: wheel/trackpad → up/down one item per tick (mouse: no
+ *   rate limit; trackpad gestures are coalesced — see shouldStepForGesture
+ *   below — so a continuous swipe doesn't restart the snap animation on
+ *   every micro-tick).
+ * - Horizontal zones: a native two-finger trackpad swipe left/right (or
+ *   Shift + wheel from a mouse) moves between boxes; a plain vertical
+ *   scroll gesture passing over the strip still falls through to the
+ *   nearest vertical zone, exactly as before.
+ * - Hitting the start/end of any zone in the scrolled direction triggers a
+ *   small stretch-and-spring-back animation (see bounceAtBoundary) so the
+ *   boundary is felt, not just silently ignored.
  *
  * Horizontal zones live inside an RTL document. In RTL, `scrollLeft` is
  * negative (or zero) at rest and grows more negative as later items are
@@ -138,6 +147,96 @@ function easeOutQuart(t: number): number {
   return 1 - Math.pow(1 - t, 4);
 }
 
+/**
+ * Trackpad two-finger scrolling fires dozens of small `wheel` events per
+ * second (one per frame of the physical gesture) instead of one event per
+ * detent like a mouse wheel. Each of those events used to call
+ * `snapScrollByDelta` directly, which cancels the in-flight animation and
+ * restarts a fresh 260ms ease-out — so a single trackpad swipe could
+ * restart the animation 10-20 times, which reads as lag/stutter even
+ * though the final resting position is correct.
+ *
+ * A real mouse wheel is unaffected by the fix below: it fires one
+ * (large-delta) event per detent with tens-of-ms gaps between detents, so
+ * each event arrives "fresh" — no in-flight gesture to coalesce into —
+ * and is dispatched immediately, exactly as before.
+ *
+ * Per-container gesture state, so simultaneous zones don't interfere.
+ */
+interface GestureState {
+  /** Accumulated, not-yet-consumed delta for the current physical gesture. */
+  pending: number;
+  /** ms timestamp of the most recent wheel tick belonging to this gesture. */
+  lastTick: number;
+}
+
+const gestures = new WeakMap<HTMLElement, GestureState>();
+
+/** Gap (ms) after which a new wheel tick is treated as a new gesture, not a continuation. */
+const GESTURE_IDLE_MS = 140;
+/** Per-tick deltas at/above this are treated as a single discrete mouse-wheel detent — dispatched immediately, never coalesced. */
+const DISCRETE_DELTA_THRESHOLD = 40;
+/** Once a coalesced (trackpad) gesture has accumulated this much movement, it fires one snap step. */
+const GESTURE_STEP_THRESHOLD = 30;
+
+/**
+ * Decides whether this wheel tick should trigger a snap step right now.
+ *
+ * For a mouse (large per-tick delta), every tick dispatches immediately —
+ * identical to the original "one step per tick" behavior.
+ *
+ * For a trackpad (small per-tick delta), ticks accumulate instead of each
+ * restarting the snap animation. A step fires once the accumulated delta
+ * crosses the threshold OR once any snap animation already in flight has
+ * finished — whichever comes first. That second condition is what lets one
+ * long continuous swipe still advance through several items smoothly (each
+ * step waits for the previous one to land instead of cutting it off), while
+ * the rapid sub-threshold ticks within a single step's window never restart
+ * the easing curve.
+ */
+function shouldStepForGesture(
+  container: HTMLElement,
+  delta: number,
+  now: number
+): boolean {
+  const absDelta = Math.abs(delta);
+
+  // Large single-tick deltas are a physical mouse-wheel detent — always
+  // dispatch immediately, preserving the existing "no rate limit" feel.
+  if (absDelta >= DISCRETE_DELTA_THRESHOLD) {
+    gestures.delete(container);
+    return true;
+  }
+
+  const prev = gestures.get(container);
+  const isContinuation = !!prev && now - prev.lastTick < GESTURE_IDLE_MS;
+  const animationInFlight = animations.has(container);
+
+  if (!isContinuation) {
+    gestures.set(container, { pending: delta, lastTick: now });
+    // A fresh gesture starting while nothing is animating can step right
+    // away — there's nothing to interrupt.
+    return !animationInFlight;
+  }
+
+  const state = prev!;
+  state.lastTick = now;
+  state.pending += delta;
+
+  if (animationInFlight) {
+    // A step is already in flight for this gesture — keep accumulating
+    // but don't touch the animation until it lands on its own.
+    return false;
+  }
+
+  if (Math.abs(state.pending) >= GESTURE_STEP_THRESHOLD) {
+    state.pending = 0;
+    return true;
+  }
+
+  return false;
+}
+
 function animateScroll(
   container: HTMLElement,
   direction: 'vertical' | 'horizontal',
@@ -173,6 +272,94 @@ function animateScroll(
   animations.set(container, requestAnimationFrame(tick));
 }
 
+/** Per-container in-flight boundary-bounce handle, separate from the snap animation. */
+const bounces = new WeakMap<HTMLElement, number>();
+
+/** How far (px) the boundary "tug" stretches before springing back. */
+const BOUNCE_DISTANCE_PX = 10;
+const BOUNCE_DURATION_MS = 240;
+
+function easeOutBack(t: number): number {
+  // Slight overshoot past 0 on the way back gives the "snap back" a tiny
+  // springy feel instead of a flat linear return.
+  const c1 = 1.70158;
+  const c3 = c1 + 1;
+  return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+}
+
+/**
+ * Elements whose content actually gets pushed by the bounce. Plain
+ * `container.scrollTop`/`scrollLeft` can't be used for this: the DOM clamps
+ * those assignments to the container's real `[0, maxScroll]` range, so
+ * pushing 10px past a boundary would silently do nothing. Translating the
+ * scroll container's direct children instead has no such clamp and is
+ * purely compositor-driven, so it stays smooth even while a wheel gesture
+ * is still arriving.
+ *
+ * Different zones nest items differently — TaskContainer has a single
+ * flex-column wrapper holding every item, while CalendarTab/CalendarRow lay
+ * items out as direct children of the scroll container itself — so all
+ * direct children are translated together rather than assuming one shape.
+ */
+function getBounceTargets(container: HTMLElement): HTMLElement[] {
+  return Array.from(container.children).filter(
+    (el): el is HTMLElement => el instanceof HTMLElement
+  );
+}
+
+/**
+ * Small stretch-and-release animation to signal "you're already at the
+ * start/end of the list" — a brief tug in the attempted scroll direction
+ * that springs back, rather than the list staying completely static.
+ */
+function bounceAtBoundary(
+  container: HTMLElement,
+  direction: 'vertical' | 'horizontal',
+  towardForward: boolean
+) {
+  const targets = getBounceTargets(container);
+  if (targets.length === 0) return;
+
+  const prevBounce = bounces.get(container);
+  if (prevBounce) cancelAnimationFrame(prevBounce);
+  // Don't fight an in-flight snap animation — only bounce when the
+  // container is actually at rest at a boundary.
+  if (animations.get(container)) return;
+
+  const rtlHorizontal = direction === 'horizontal' && isRtl(container);
+  // Rubber-band convention: pushing further "forward" (wanting to see the
+  // next item) while already at the end nudges the *content* slightly
+  // backward — up for vertical, and toward the start edge for horizontal —
+  // which reads as "straining against the end," then springs back.
+  // Horizontal start edge is on the right in RTL, the left in LTR, so the
+  // sign flips there; vertical has no such ambiguity.
+  let sign = towardForward ? -1 : 1;
+  if (direction === 'horizontal' && rtlHorizontal) sign *= -1;
+  const peak = sign * BOUNCE_DISTANCE_PX;
+
+  const start = performance.now();
+
+  const tick = (now: number) => {
+    const elapsed = now - start;
+    const t = Math.min(elapsed / BOUNCE_DURATION_MS, 1);
+    // Out to the peak in the first third, spring back over the rest.
+    const value =
+      t < 0.35 ? peak * (t / 0.35) : peak * easeOutBack(1 - (t - 0.35) / 0.65);
+    const transform = direction === 'vertical' ? `translateY(${value}px)` : `translateX(${value}px)`;
+
+    for (const target of targets) target.style.transform = transform;
+
+    if (t < 1) {
+      bounces.set(container, requestAnimationFrame(tick));
+    } else {
+      bounces.delete(container);
+      for (const target of targets) target.style.transform = '';
+    }
+  };
+
+  bounces.set(container, requestAnimationFrame(tick));
+}
+
 function scrollToIndex(
   container: HTMLElement,
   items: HTMLElement[],
@@ -181,6 +368,17 @@ function scrollToIndex(
   smooth: boolean
 ) {
   if (items.length === 0) return;
+
+  // A boundary bounce mid-flight would leave a stale transform on the
+  // content while a real (non-boundary) snap is about to move it via
+  // scrollTop/scrollLeft — clear it immediately so the two never compound.
+  const prevBounce = bounces.get(container);
+  if (prevBounce) {
+    cancelAnimationFrame(prevBounce);
+    bounces.delete(container);
+    for (const target of getBounceTargets(container)) target.style.transform = '';
+  }
+
   const clamped = Math.min(Math.max(index, 0), items.length - 1);
 
   const targetNormalized = getItemOffset(container, items[clamped], direction);
@@ -239,6 +437,7 @@ export function snapScrollByDelta(
     // sub-pixel drift from native overscroll doesn't accumulate or cause
     // a visible micro-jitter on repeated wheel ticks.
     scrollToIndex(container, items, current, direction, false);
+    if (smooth) bounceAtBoundary(container, direction, forward);
     return false;
   }
 
@@ -283,20 +482,32 @@ export function useSnapScroll<T extends HTMLElement>({
       if (!isEnabled) return;
 
       if (dir === 'horizontal') {
-        if (!e.shiftKey) {
+        // A native two-finger trackpad swipe left/right reports a
+        // deltaX-dominant event (deltaY ~0) with no modifier key — that's
+        // a direct request to move the boxes horizontally, same intent as
+        // Shift+wheel from a mouse. Only deltaY-dominant events (a plain
+        // vertical scroll gesture passing over the strip) should still
+        // fall through to the day list below.
+        const isHorizontalIntent = e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY);
+
+        if (!isHorizontalIntent) {
           const vertical = findVerticalAncestor(container);
           if (vertical) {
             e.preventDefault();
             e.stopPropagation();
-            snapScrollByDelta(vertical, '[data-snap-day]', 'vertical', e.deltaY);
+            if (shouldStepForGesture(vertical, e.deltaY, e.timeStamp)) {
+              snapScrollByDelta(vertical, '[data-snap-day]', 'vertical', e.deltaY);
+            }
           }
           return;
         }
 
         e.preventDefault();
         e.stopPropagation();
-        const delta = e.deltaY !== 0 ? e.deltaY : e.deltaX;
-        snapScrollByDelta(container, selector, 'horizontal', delta);
+        const delta = e.shiftKey && e.deltaY !== 0 ? e.deltaY : e.deltaX;
+        if (shouldStepForGesture(container, delta, e.timeStamp)) {
+          snapScrollByDelta(container, selector, 'horizontal', delta);
+        }
         return;
       }
 
@@ -310,7 +521,9 @@ export function useSnapScroll<T extends HTMLElement>({
 
       e.preventDefault();
       e.stopPropagation();
-      snapScrollByDelta(container, selector, 'vertical', e.deltaY);
+      if (shouldStepForGesture(container, e.deltaY, e.timeStamp)) {
+        snapScrollByDelta(container, selector, 'vertical', e.deltaY);
+      }
     };
 
     container.addEventListener('wheel', onWheel, { passive: false });
@@ -371,7 +584,9 @@ export function useMainVerticalScrollProxy(mainRef: Ref<HTMLElement | null>) {
       e.preventDefault();
       const itemSelector =
         vertical.getAttribute('data-snap-item-selector') ?? '[data-snap-item]';
-      snapScrollByDelta(vertical, itemSelector, 'vertical', e.deltaY);
+      if (shouldStepForGesture(vertical, e.deltaY, e.timeStamp)) {
+        snapScrollByDelta(vertical, itemSelector, 'vertical', e.deltaY);
+      }
     };
 
     const main = resolveMain();

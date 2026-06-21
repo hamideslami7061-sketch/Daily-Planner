@@ -24,7 +24,7 @@ export function TimelineRow({ task, config, isLast, onToggleComplete }: Timeline
       </div>
 
       <div className="relative flex w-3 shrink-0 flex-col items-center self-stretch">
-        <span className="mt-3 h-2 w-2 shrink-0 rounded-full bg-rose-500" />
+        <span className="mt-[0.875rem] h-2 w-2 shrink-0 rounded-full bg-rose-500 sm:mt-[1.125rem]" />
         {!isLast && (
           <span className="mt-1 w-px flex-1 border-l border-dashed border-slate-300 dark:border-slate-600" />
         )}

@@ -59,7 +59,7 @@ export function CalendarRow({ dateKey, tasks, config, isToday, onSaveNote }: Cal
       <div
         ref={mergeRefs(boxesRef, widthRef)}
         {...{ [HORIZONTAL_ATTR]: '' }}
-        title="Shift + اسکرول برای حرکت بین باکس‌ها"
+        title="برای حرکت بین باکس‌ها: دو انگشت روی موس‌پد بکش یا Shift + اسکرول"
         className="no-scrollbar flex min-w-0 flex-1 overflow-x-auto py-1 pl-1"
         style={{ gap: BOX_GAP_PX }}
       >
