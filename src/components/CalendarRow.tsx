@@ -1,9 +1,12 @@
 /**
  * One row in the Calendar tab.
  */
-import type { AppConfig, StudyTask } from '../types';
+import { useState } from 'react';
+import { Plus } from 'lucide-react';
+import type { AppConfig, BlockCategory, IconName, StudyTask } from '../types';
 import { HORIZONTAL_ATTR, mergeRefs, useSnapColumnWidth, useSnapScroll } from '../hooks/useSnapScroll';
 import { CalendarTaskBox } from './CalendarTaskBox';
+import { AddTaskModal } from './AddTaskModal';
 import { formatJalaliCompact } from '../utils/jalali';
 import { fromDateKey } from '../utils/time';
 
@@ -13,14 +16,33 @@ interface CalendarRowProps {
   config: AppConfig;
   isToday: boolean;
   onSaveNote: (taskId: string, note: string) => void;
+  onUpdateTime: (taskId: string, startTime: string, endTime: string) => void;
+  onDeleteTask: (taskId: string) => void;
+  onAddTask: (draft: {
+    title: string;
+    startTime: string;
+    endTime: string;
+    category: BlockCategory;
+    icon: IconName;
+  }) => void;
 }
 
 const VISIBLE_BOXES = 4;
 const BOX_GAP_PX = 12;
 
-export function CalendarRow({ dateKey, tasks, config, isToday, onSaveNote }: CalendarRowProps) {
+export function CalendarRow({
+  dateKey,
+  tasks,
+  config,
+  isToday,
+  onSaveNote,
+  onUpdateTime,
+  onDeleteTask,
+  onAddTask,
+}: CalendarRowProps) {
   const date = fromDateKey(dateKey);
   const label = formatJalaliCompact(date);
+  const [addModalOpen, setAddModalOpen] = useState(false);
 
   const boxesRef = useSnapScroll<HTMLDivElement>({
     direction: 'horizontal',
@@ -59,7 +81,7 @@ export function CalendarRow({ dateKey, tasks, config, isToday, onSaveNote }: Cal
       <div
         ref={mergeRefs(boxesRef, widthRef)}
         {...{ [HORIZONTAL_ATTR]: '' }}
-        title="برای حرکت بین باکس‌ها: دو انگشت روی موس‌پد بکش یا Shift + اسکرول"
+        title="Shift + اسکرول برای حرکت بین باکس‌ها"
         className="no-scrollbar flex min-w-0 flex-1 overflow-x-auto py-1 pl-1"
         style={{ gap: BOX_GAP_PX }}
       >
@@ -68,10 +90,36 @@ export function CalendarRow({ dateKey, tasks, config, isToday, onSaveNote }: Cal
             key={task.id}
             task={task}
             config={config}
+            allTasksForDay={tasks}
             onSaveNote={onSaveNote}
+            onUpdateTime={onUpdateTime}
+            onDelete={onDeleteTask}
           />
         ))}
+
+        <button
+          type="button"
+          data-snap-box
+          onClick={() => setAddModalOpen(true)}
+          style={{ width: 'var(--snap-step-w, 11rem)', height: '100%' }}
+          className="flex shrink-0 flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-slate-200 text-slate-400 transition-colors hover:border-rose-300 hover:text-rose-500 dark:border-slate-600 dark:text-slate-500 dark:hover:border-rose-500/50 dark:hover:text-rose-400"
+        >
+          <Plus size={20} />
+          <span className="text-xs font-bold">افزودن باکس</span>
+        </button>
       </div>
+
+      {addModalOpen && (
+        <AddTaskModal
+          config={config}
+          allTasksForDay={tasks}
+          onAdd={(draft) => {
+            setAddModalOpen(false);
+            onAddTask(draft);
+          }}
+          onCancel={() => setAddModalOpen(false)}
+        />
+      )}
     </div>
   );
 }

@@ -1,9 +1,9 @@
 /**
  * The Calendar tab — week view starting Saturday through Friday.
  */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ChevronRight, ChevronLeft, CalendarClock } from 'lucide-react';
-import type { AppConfig, ScheduleStore } from '../types';
+import type { AppConfig, BlockCategory, IconName, ScheduleStore } from '../types';
 import { mergeRefs, useSnapRowHeight, useSnapScroll, VERTICAL_ATTR } from '../hooks/useSnapScroll';
 import { CalendarRow } from './CalendarRow';
 import { addDays, toDateKey } from '../utils/time';
@@ -15,6 +15,12 @@ interface CalendarTabProps {
   todayKey: string;
   onEnsureDate: (dateKey: string) => void;
   onSaveNote: (dateKey: string, taskId: string, note: string) => void;
+  onUpdateTaskTime: (dateKey: string, taskId: string, startTime: string, endTime: string) => void;
+  onDeleteTask: (dateKey: string, taskId: string) => void;
+  onAddTask: (
+    dateKey: string,
+    draft: { title: string; startTime: string; endTime: string; category: BlockCategory; icon: IconName }
+  ) => void;
 }
 
 const WINDOW_SIZE = 7;
@@ -27,6 +33,9 @@ export function CalendarTab({
   todayKey,
   onEnsureDate,
   onSaveNote,
+  onUpdateTaskTime,
+  onDeleteTask,
+  onAddTask,
 }: CalendarTabProps) {
   const [anchor, setAnchor] = useState(() => startOfIranianWeek(new Date()));
 
@@ -44,7 +53,16 @@ export function CalendarTab({
     return dates;
   }, [anchor]);
 
-  visibleDates.forEach((d) => onEnsureDate(toDateKey(d)));
+  const visibleDateKeys = useMemo(() => visibleDates.map(toDateKey), [visibleDates]);
+
+  // Ensuring a day's tasks exist is a side effect (it may call setState in
+  // a different component, App) — it must run in an effect, not directly
+  // in the render body. Calling it during render was flagged by React
+  // ("Cannot update a component while rendering a different component")
+  // and could interleave badly with other state updates like adding a task.
+  useEffect(() => {
+    visibleDateKeys.forEach((key) => onEnsureDate(key));
+  }, [visibleDateKeys, onEnsureDate]);
 
   const monthLabel = formatJalaliMonthYear(anchor);
   const goToToday = () => setAnchor(startOfIranianWeek(new Date()));
@@ -110,6 +128,11 @@ export function CalendarTab({
               config={config}
               isToday={dateKey === todayKey}
               onSaveNote={(taskId, note) => onSaveNote(dateKey, taskId, note)}
+              onUpdateTime={(taskId, startTime, endTime) =>
+                onUpdateTaskTime(dateKey, taskId, startTime, endTime)
+              }
+              onDeleteTask={(taskId) => onDeleteTask(dateKey, taskId)}
+              onAddTask={(draft) => onAddTask(dateKey, draft)}
             />
           );
         })}

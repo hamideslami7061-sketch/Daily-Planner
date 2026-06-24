@@ -1,41 +1,48 @@
 /**
- * Compact calendar box — click opens note modal.
+ * Compact calendar box — click opens the edit modal (time, note, delete).
  */
 import { useState } from 'react';
 import type { AppConfig, StudyTask } from '../types';
 import { useTheme } from '../context/ThemeContext';
 import { BlockIcon } from './BlockIcon';
-import { NoteEditModal } from './NoteEditModal';
+import { TaskEditModal } from './TaskEditModal';
 import { truncateWords } from '../utils/time';
 import { getTaskTimeLabel, resolveTaskStyle } from '../utils/taskStyle';
 
 interface CalendarTaskBoxProps {
   task: StudyTask;
   config: AppConfig;
+  allTasksForDay: StudyTask[];
   onSaveNote: (taskId: string, note: string) => void;
+  onUpdateTime: (taskId: string, startTime: string, endTime: string) => void;
+  onDelete: (taskId: string) => void;
 }
 
-export function CalendarTaskBox({ task, config, onSaveNote }: CalendarTaskBoxProps) {
+export function CalendarTaskBox({
+  task,
+  config,
+  allTasksForDay,
+  onSaveNote,
+  onUpdateTime,
+  onDelete,
+}: CalendarTaskBoxProps) {
   const { theme } = useTheme();
   const [modalOpen, setModalOpen] = useState(false);
-  const [draft, setDraft] = useState(task.note ?? '');
   const style = resolveTaskStyle(task, config, theme === 'dark');
 
-  const openModal = () => {
-    setDraft(task.note ?? '');
-    setModalOpen(true);
-  };
-
-  const commit = () => {
+  const handleSave = (changes: { startTime: string; endTime: string; note: string }) => {
     setModalOpen(false);
-    if (draft !== (task.note ?? '')) {
-      onSaveNote(task.id, draft);
+    if (changes.startTime !== task.startTime || changes.endTime !== task.endTime) {
+      onUpdateTime(task.id, changes.startTime, changes.endTime);
+    }
+    if (changes.note !== (task.note ?? '')) {
+      onSaveNote(task.id, changes.note);
     }
   };
 
-  const cancel = () => {
-    setDraft(task.note ?? '');
+  const handleDelete = () => {
     setModalOpen(false);
+    onDelete(task.id);
   };
 
   const notePreview = task.note ? truncateWords(task.note, 5) : '';
@@ -54,7 +61,7 @@ export function CalendarTaskBox({ task, config, onSaveNote }: CalendarTaskBoxPro
           'flex shrink-0 cursor-pointer flex-col rounded-xl p-3 text-white sm:p-3.5',
           'transition-[filter] duration-150 hover:brightness-[1.06]',
         ].join(' ')}
-        onClick={openModal}
+        onClick={() => setModalOpen(true)}
       >
         <div className="flex items-center gap-2">
           <div
@@ -79,12 +86,12 @@ export function CalendarTaskBox({ task, config, onSaveNote }: CalendarTaskBoxPro
       </div>
 
       {modalOpen && (
-        <NoteEditModal
+        <TaskEditModal
           task={task}
-          draft={draft}
-          onChange={setDraft}
-          onSave={commit}
-          onCancel={cancel}
+          allTasksForDay={allTasksForDay}
+          onSave={handleSave}
+          onDelete={handleDelete}
+          onCancel={() => setModalOpen(false)}
         />
       )}
     </>

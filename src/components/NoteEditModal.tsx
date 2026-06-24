@@ -72,7 +72,7 @@ export function NoteEditModal({
           }}
           placeholder="برنامه این باکس را بنویس…"
           rows={6}
-          className="allow-select w-full resize-none rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm leading-relaxed text-slate-800 outline-none focus:border-slate-300 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100"
+          className="allow-select w-full resize-none rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm leading-relaxed text-slate-800 outline-none focus:border-slate-300 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 dark:focus:border-slate-500"
         />
 
         <div className="mt-5 flex gap-3">

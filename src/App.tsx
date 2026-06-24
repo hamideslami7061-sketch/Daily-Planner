@@ -26,6 +26,9 @@ function App() {
     ensureDate,
     updateTaskNote,
     toggleTaskComplete,
+    updateTaskTimeForDay,
+    addTask,
+    deleteTask,
     exportBackup,
     importBackup,
     clearAll,
@@ -77,6 +80,11 @@ function App() {
               todayKey={todayKey}
               onEnsureDate={ensureDate}
               onSaveNote={(dateKey, taskId, note) => updateTaskNote(dateKey, taskId, note)}
+              onUpdateTaskTime={(dateKey, taskId, startTime, endTime) =>
+                updateTaskTimeForDay(dateKey, taskId, startTime, endTime)
+              }
+              onDeleteTask={(dateKey, taskId) => deleteTask(dateKey, taskId)}
+              onAddTask={(dateKey, draft) => addTask(dateKey, draft)}
             />
           )}
 

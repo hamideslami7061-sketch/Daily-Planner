@@ -4,12 +4,16 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { AppDatabase, StudyTask } from '../types';
 import {
+  addTaskToDay,
   clearAllData,
+  deleteTaskFromDay,
   exportDatabase,
   getOrCreateDay,
   loadDatabase,
   mergeImport,
   saveDatabase,
+  updateTaskTime,
+  type NewTaskDraft,
 } from '../data/database';
 import { toDateKey } from '../utils/time';
 
@@ -65,6 +69,21 @@ export function useScheduleStore() {
     });
   }, []);
 
+  const updateTaskTimeForDay = useCallback(
+    (dateKey: string, taskId: string, startTime: string, endTime: string) => {
+      setDb((prev) => updateTaskTime(prev, dateKey, taskId, startTime, endTime));
+    },
+    []
+  );
+
+  const addTask = useCallback((dateKey: string, draft: NewTaskDraft) => {
+    setDb((prev) => addTaskToDay(prev, dateKey, draft));
+  }, []);
+
+  const deleteTask = useCallback((dateKey: string, taskId: string) => {
+    setDb((prev) => deleteTaskFromDay(prev, dateKey, taskId));
+  }, []);
+
   const exportBackup = useCallback(() => exportDatabase(db), [db]);
 
   const importBackup = useCallback((raw: unknown) => {
@@ -86,6 +105,9 @@ export function useScheduleStore() {
     ensureDate,
     updateTaskNote,
     toggleTaskComplete,
+    updateTaskTimeForDay,
+    addTask,
+    deleteTask,
     exportBackup,
     importBackup,
     clearAll,

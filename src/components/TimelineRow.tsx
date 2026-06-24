@@ -24,7 +24,10 @@ export function TimelineRow({ task, config, isLast, onToggleComplete }: Timeline
       </div>
 
       <div className="relative flex w-3 shrink-0 flex-col items-center self-stretch">
-        <span className="mt-[0.875rem] h-2 w-2 shrink-0 rounded-full bg-rose-500 sm:mt-[1.125rem]" />
+        {/* Vertically centered on TaskBlock's icon bubble: row padding (py-0.5)
+            + TaskBlock's own top padding (py-3/py-4) + half the icon height
+            (h-10/h-11), minus half the dot's own height (h-2). */}
+        <span className="mt-[30px] h-2 w-2 shrink-0 rounded-full bg-rose-500 sm:mt-9" />
         {!isLast && (
           <span className="mt-1 w-px flex-1 border-l border-dashed border-slate-300 dark:border-slate-600" />
         )}

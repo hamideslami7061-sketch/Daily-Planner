@@ -1,22 +1,33 @@
 /**
  * Persistence layer for the full AppDatabase (config + days).
  * Shape matches exported backup JSON — config first, days after.
+ *
+ * Config precedence rule:
+ * - If the user has never imported a custom backup, `config` is ALWAYS
+ *   derived live from the current `DEFAULT_CONFIG` in source — so editing
+ *   colors/blocks/etc. in defaultConfig.ts takes effect on next reload,
+ *   instead of being frozen forever inside an old localStorage snapshot.
+ * - Once the user imports a JSON backup (file, paste, or it's baked into
+ *   an exported file they re-import), their config is flagged as
+ *   "customized" and persists across reloads, taking priority over source
+ *   defaults from then on — until they explicitly clear all data.
  */
-import type { AppConfig, AppDatabase, DaySchedule, ScheduleStore } from '../types';
+import type {
+  AppConfig,
+  AppDatabase,
+  BlockCategory,
+  DaySchedule,
+  IconName,
+  ScheduleStore,
+  StudyTask,
+} from '../types';
 import { createDefaultDatabase, DEFAULT_CONFIG } from './defaultConfig';
 import { buildScheduleForDate } from './scheduleBuilder';
+import { diffMinutes, timeToMinutes } from '../utils/time';
 
 const STORAGE_KEY = 'study-flow-schedule-db';
-/**
- * Config is only ever persisted here when the user EXPLICITLY imports a
- * backup (see `mergeImport`). It is intentionally kept separate from
- * STORAGE_KEY's "days" data so that editing `defaultConfig.ts` in code
- * always takes effect on the next load — a stale config snapshot cached
- * from a previous session must never silently shadow the current
- * code-level defaults. JSON import remains the only way to override
- * colors/templates/etc. persistently; importing again replaces this.
- */
-const CONFIG_OVERRIDE_KEY = 'study-flow-config-override';
+/** Persisted alongside the days-only payload; true once the user imports a backup. */
+const CONFIG_CUSTOM_FLAG_KEY = 'study-flow-config-is-custom';
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -55,31 +66,46 @@ function mergeDays(existing: ScheduleStore, incoming: ScheduleStore): ScheduleSt
   return { ...existing, ...incoming };
 }
 
-/**
- * Splits a normalized-looking raw payload into its config + days parts,
- * without deciding yet what the config should be merged against. Used for
- * both the days-cache (STORAGE_KEY) and explicit imports.
- */
-function extractDays(raw: unknown): ScheduleStore {
-  if (!raw || typeof raw !== 'object') return {};
-  const obj = raw as Record<string, unknown>;
-
-  if (obj.version === 1 && obj.days) {
-    return (obj.days as ScheduleStore) ?? {};
+function isConfigCustom(): boolean {
+  try {
+    return localStorage.getItem(CONFIG_CUSTOM_FLAG_KEY) === '1';
+  } catch {
+    return false;
   }
-  if (isLegacyStore(raw)) {
-    return raw;
-  }
-  return {};
 }
 
-export function normalizeDatabase(raw: unknown): AppDatabase {
+function markConfigCustom(): void {
+  try {
+    localStorage.setItem(CONFIG_CUSTOM_FLAG_KEY, '1');
+  } catch {
+    // quota / private browsing — silently no-op
+  }
+}
+
+function clearConfigCustomFlag(): void {
+  try {
+    localStorage.removeItem(CONFIG_CUSTOM_FLAG_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * Normalizes raw storage/import data into an AppDatabase.
+ * `trustStoredConfig` controls whether a `config` block found in `raw` is
+ * kept as-is (true — used when loading a previously-imported custom config)
+ * or discarded in favor of the live `DEFAULT_CONFIG` (false — used for the
+ * normal, non-customized load path).
+ */
+export function normalizeDatabase(raw: unknown, trustStoredConfig = true): AppDatabase {
   if (!raw || typeof raw !== 'object') return createDefaultDatabase();
 
   const obj = raw as Record<string, unknown>;
 
   if (obj.version === 1 && obj.config && obj.days) {
-    const config = mergeConfig(DEFAULT_CONFIG, obj.config as Partial<AppConfig>);
+    const config = trustStoredConfig
+      ? mergeConfig(DEFAULT_CONFIG, obj.config as Partial<AppConfig>)
+      : structuredClone(DEFAULT_CONFIG);
     const days = (obj.days as ScheduleStore) ?? {};
     return { version: 1, config, days };
   }
@@ -91,54 +117,23 @@ export function normalizeDatabase(raw: unknown): AppDatabase {
   return createDefaultDatabase();
 }
 
-/**
- * Loads the explicit config override, if the user has ever imported a
- * backup. Returns `null` when none exists, so the caller falls back to
- * fresh `DEFAULT_CONFIG` from code — never a stale cached snapshot.
- */
-function loadConfigOverride(): Partial<AppConfig> | null {
-  try {
-    const stored = localStorage.getItem(CONFIG_OVERRIDE_KEY);
-    if (!stored) return null;
-    const parsed = JSON.parse(stored);
-    return parsed && typeof parsed === 'object' ? (parsed as Partial<AppConfig>) : null;
-  } catch {
-    return null;
-  }
-}
-
-function saveConfigOverride(config: AppConfig): void {
-  try {
-    localStorage.setItem(CONFIG_OVERRIDE_KEY, JSON.stringify(config));
-  } catch {
-    // quota / private browsing — silently no-op
-  }
-}
-
 export function loadDatabase(): AppDatabase {
-  // Config always starts from the current code-level DEFAULT_CONFIG, so
-  // edits to defaultConfig.ts (colors, templates, quotes, ...) take effect
-  // immediately on reload. The only thing allowed to persistently override
-  // it is an explicit user import via Settings → "ورودی نسخه پشتیبان".
-  const override = loadConfigOverride();
-  const config = override ? mergeConfig(DEFAULT_CONFIG, override) : structuredClone(DEFAULT_CONFIG);
-
   try {
     const stored = localStorage.getItem(STORAGE_KEY);
-    const days = stored ? extractDays(JSON.parse(stored)) : {};
-    return { version: 1, config, days };
+    if (!stored) return createDefaultDatabase();
+    const parsed = JSON.parse(stored);
+    // Only trust the persisted `config` block if the user explicitly
+    // imported a custom backup at some point; otherwise always reflect
+    // the current source defaults (live-editable via defaultConfig.ts).
+    return normalizeDatabase(parsed, isConfigCustom());
   } catch {
-    return { version: 1, config, days: {} };
+    return createDefaultDatabase();
   }
 }
 
 export function saveDatabase(db: AppDatabase): void {
   try {
-    // Only the days cache is persisted on routine saves. `config` is
-    // intentionally NOT written here — it must only change persistently
-    // through an explicit import (see mergeImport), so that code-level
-    // defaults in defaultConfig.ts are never shadowed by a stale snapshot.
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, days: db.days }));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
   } catch {
     // quota / private browsing — silently no-op
   }
@@ -158,23 +153,114 @@ export function getOrCreateDay(db: AppDatabase, dateKey: string): AppDatabase {
   };
 }
 
+/** Recompute durationMinutes/studyMinutes from startTime/endTime, preserving any existing restMinutes. */
+function withRecomputedDuration(task: StudyTask): StudyTask {
+  const durationMinutes = diffMinutes(task.startTime, task.endTime);
+  const restMinutes = task.restMinutes ?? 0;
+  return { ...task, durationMinutes, studyMinutes: durationMinutes - restMinutes };
+}
+
+/**
+ * Updates an existing task's time range for one specific day only — this
+ * never touches the global block template, so other days (and future days
+ * not yet created) are unaffected.
+ */
+export function updateTaskTime(
+  db: AppDatabase,
+  dateKey: string,
+  taskId: string,
+  startTime: string,
+  endTime: string
+): AppDatabase {
+  const withDay = getOrCreateDay(db, dateKey);
+  const day = withDay.days[dateKey];
+  return {
+    ...withDay,
+    days: {
+      ...withDay.days,
+      [dateKey]: {
+        ...day,
+        tasks: day.tasks.map((t) =>
+          t.id === taskId
+            ? withRecomputedDuration({ ...t, startTime, endTime })
+            : t
+        ),
+      },
+    },
+  };
+}
+
+export interface NewTaskDraft {
+  title: string;
+  startTime: string;
+  endTime: string;
+  category: BlockCategory;
+  icon: IconName;
+}
+
+/** Adds a brand-new task to one specific day only. */
+export function addTaskToDay(db: AppDatabase, dateKey: string, draft: NewTaskDraft): AppDatabase {
+  const withDay = getOrCreateDay(db, dateKey);
+  const day = withDay.days[dateKey];
+  const newTask = withRecomputedDuration({
+    id: `${dateKey}_custom_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    startTime: draft.startTime,
+    endTime: draft.endTime,
+    category: draft.category,
+    title: draft.title,
+    icon: draft.icon,
+    durationMinutes: 0,
+    restMinutes: 0,
+    completed: false,
+    note: '',
+  });
+
+  return {
+    ...withDay,
+    days: {
+      ...withDay.days,
+      [dateKey]: {
+        ...day,
+        tasks: [...day.tasks, newTask].sort(
+          (a, b) => timeToMinutes(a.startTime) - timeToMinutes(b.startTime)
+        ),
+      },
+    },
+  };
+}
+
+/** Removes a task from one specific day only. */
+export function deleteTaskFromDay(db: AppDatabase, dateKey: string, taskId: string): AppDatabase {
+  const withDay = getOrCreateDay(db, dateKey);
+  const day = withDay.days[dateKey];
+  return {
+    ...withDay,
+    days: {
+      ...withDay.days,
+      [dateKey]: {
+        ...day,
+        tasks: day.tasks.filter((t) => t.id !== taskId),
+      },
+    },
+  };
+}
+
 /**
  * Merge imported backup into current database.
- * - Config fields from import replace matching sections, and are now the
- *   ONLY way `config` is persisted across reloads (see CONFIG_OVERRIDE_KEY).
+ * - Config fields from import replace matching sections, and are flagged
+ *   as user-customized so they survive future reloads and take priority
+ *   over source defaults from now on.
  * - Day entries from import replace same-date days; other days are kept.
  * - Never wipes data unless explicitly cleared first.
  */
 export function mergeImport(current: AppDatabase, imported: unknown): AppDatabase {
-  const normalized = normalizeDatabase(imported);
-  const config = mergeConfig(current.config, normalized.config);
-  const days = mergeDays(current.days, normalized.days);
-
-  // The user explicitly asked to import this — persist it as the override
-  // so it survives reloads and now takes priority over DEFAULT_CONFIG.
-  saveConfigOverride(config);
-
-  return { version: 1, config, days };
+  const normalized = normalizeDatabase(imported, true);
+  markConfigCustom();
+  return {
+    version: 1,
+    config: mergeConfig(current.config, normalized.config),
+    days: mergeDays(current.days, normalized.days),
+  };
 }
 
 export function exportDatabase(db: AppDatabase): string {
@@ -187,11 +273,7 @@ export function exportDatabase(db: AppDatabase): string {
 }
 
 export function clearAllData(): AppDatabase {
-  try {
-    localStorage.removeItem(CONFIG_OVERRIDE_KEY);
-  } catch {
-    // private browsing — silently no-op
-  }
+  clearConfigCustomFlag();
   return createDefaultDatabase();
 }
 
